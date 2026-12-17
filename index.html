@@ -684,6 +684,11 @@
   .modal-actions{display:flex;align-items:center;gap:8px;margin-top:6px}
   .modal-actions .spacer{flex:1}
   .modal-actions .btn{padding:8px 14px}
+  .sync-note{font-size:12px;color:var(--muted);line-height:1.65;margin:-4px 0 14px}
+  .sync-note a{color:var(--accent)}
+  .sync-status{font-size:12px;color:var(--muted);min-height:1.4em;margin:2px 0 10px;line-height:1.5;word-break:break-word}
+  .sync-status.err{color:#b42318}
+  .sync-status.ok{color:#2e7d4f}
 
   /* ============================================================
      8. MENU NỔI
@@ -769,6 +774,7 @@
         <button class="icon-btn" id="themeBtn2" type="button" title="Sáng / tối">◐</button>
         <button class="icon-btn" id="exportBtn" type="button" title="Xuất JSON (sao lưu)">⇩</button>
         <button class="icon-btn" id="importBtn" type="button" title="Nhập JSON">⇧</button>
+        <button class="icon-btn" id="syncBtn" type="button" title="Đồng bộ giữa các thiết bị (GitHub Gist)">☁</button>
       </div>
     </div>
   </aside>
@@ -862,6 +868,34 @@
   </div>
 </div>
 
+<div class="modal" id="syncModal" hidden>
+  <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="syncModalTitle">
+    <div class="modal-title" id="syncModalTitle">Đồng bộ giữa các thiết bị (GitHub Gist)</div>
+    <p class="sync-note">
+      Dữ liệu được lưu trong một <b>gist riêng tư</b> trên GitHub. Khi bạn sửa trên máy này, app tự đẩy lên sau vài giây;
+      khi mở app trên máy kia, app tự kéo bản mới nhất về.<br>
+      Cần token GitHub classic có quyền <b>gist</b>:
+      <a href="https://github.com/settings/tokens/new?scopes=gist&amp;description=ROAD%20TO%20SAFETY%20sync" target="_blank" rel="noopener">tạo token</a>.
+      Token chỉ lưu trong trình duyệt này.
+    </p>
+    <label>GitHub token (ghp_…)
+      <input id="syncToken" type="password" autocomplete="off" spellcheck="false" placeholder="ghp_..." />
+    </label>
+    <label>Gist ID hoặc link gist
+      <input id="syncGist" type="text" autocomplete="off" spellcheck="false" placeholder="dán id gist hoặc https://gist.github.com/…" />
+    </label>
+    <div class="sync-status" id="syncStatus"></div>
+    <div class="modal-actions" style="flex-wrap:wrap">
+      <button class="mini-btn" id="syncCreate" type="button">Tạo gist mới</button>
+      <button class="btn primary" id="syncConnect" type="button">Kết nối &amp; đồng bộ</button>
+      <button class="mini-btn" id="syncPush" type="button">Tải lên ngay</button>
+      <button class="mini-btn" id="syncPull" type="button">Tải xuống ngay</button>
+      <span class="spacer"></span>
+      <button class="mini-btn" id="syncClose" type="button">Đóng</button>
+    </div>
+  </div>
+</div>
+
 <div class="menu" id="menu"></div>
 <div class="toast" id="toast" role="status" aria-live="polite"></div>
 <input type="file" id="imgInput" accept="image/*" hidden />
@@ -915,6 +949,10 @@
   var calDragId = null, calDragDay = null, calDragDuration = 30, calDragOffset = 0;
   var calDragPreview = null, calDragTargetCol = null, calDragPreviewTime = null, calDragEndedAt = 0;
   var history = [], redoStack = [], lastHistoryKind = "", lastHistoryAt = 0;
+  var SYNC_KEY = "webdream:sync";
+  var GIST_FILE = "road-to-safety.json";
+  var syncCfg = { token: "", gistId: "", lastSync: 0 };
+  var syncTimer = null, syncBusy = false;
   var toastTimer = null;
 
   function uid() { return Math.random().toString(36).slice(2, 10); }
@@ -1363,7 +1401,10 @@
       // điều hướng / đổi giao diện: cập nhật snapshot hiện tại, không tạo bước undo
       if (history.length) history[history.length - 1] = JSON.stringify(state);
     } else {
+      if (!state.meta) state.meta = {};
+      state.meta.updatedAt = Date.now();
       recordHistory(kind || "action");
+      schedulePush();
     }
     clearTimeout(saveTimer);
     saveTimer = setTimeout(persist, 250);
@@ -1375,11 +1416,14 @@
     state = JSON.parse(history[history.length - 1]);
     lastHistoryKind = "";
     lastHistoryAt = 0;
+    if (!state.meta) state.meta = {};
+    state.meta.updatedAt = Date.now();
     closeMenu();
     closeEventModal();
     document.documentElement.dataset.theme = state.theme === "dark" ? "dark" : "light";
     persist();
     renderKeepScroll();
+    schedulePush();
     toast("Đã hoàn tác");
   }
 
@@ -1390,11 +1434,14 @@
     state = JSON.parse(snap);
     lastHistoryKind = "";
     lastHistoryAt = 0;
+    if (!state.meta) state.meta = {};
+    state.meta.updatedAt = Date.now();
     closeMenu();
     closeEventModal();
     document.documentElement.dataset.theme = state.theme === "dark" ? "dark" : "light";
     persist();
     renderKeepScroll();
+    schedulePush();
     toast("Đã làm lại");
   }
   function persist() {
@@ -1458,6 +1505,281 @@
   function copyPageText(pg) {
     if (!pg) return;
     copyToClipboard(pageToText(pg), "Đã sao chép nội dung trang");
+  }
+
+  /* ---------- đồng bộ qua GitHub Gist ---------- */
+  var syncLocalDirty = false;
+
+  function loadSyncCfg() {
+    try {
+      var s = JSON.parse(localStorage.getItem(SYNC_KEY) || "null");
+      if (s && typeof s === "object") {
+        syncCfg = {
+          token: String(s.token || ""),
+          gistId: String(s.gistId || ""),
+          lastSync: Number(s.lastSync) || 0
+        };
+      }
+    } catch (e) {}
+  }
+  function saveSyncCfg() {
+    try { localStorage.setItem(SYNC_KEY, JSON.stringify(syncCfg)); } catch (e) {}
+  }
+  function syncConfigured() { return !!(syncCfg.token && syncCfg.gistId); }
+  function parseGistId(s) {
+    s = String(s || "").trim();
+    var m = s.match(/gist\.github\.com\/(?:[^\/\s]+\/)?([0-9a-f]+)/i);
+    if (m) return m[1];
+    var m2 = s.match(/([0-9a-f]{20,})/i);
+    return m2 ? m2[1] : s;
+  }
+  function ghApi(method, path, bodyObj, token) {
+    var headers = { "Accept": "application/vnd.github+json" };
+    if (token) headers["Authorization"] = "Bearer " + token;
+    if (bodyObj) headers["Content-Type"] = "application/json";
+    return fetch("https://api.github.com" + path, {
+      method: method,
+      headers: headers,
+      body: bodyObj ? JSON.stringify(bodyObj) : undefined
+    }).then(function (res) {
+      return res.text().then(function (txt) {
+        var data = null;
+        if (txt) { try { data = JSON.parse(txt); } catch (e) {} }
+        if (!res.ok) {
+          var msg = data && data.message ? data.message : ("HTTP " + res.status);
+          if (res.status === 401) msg = "Token không đúng hoặc đã hết hạn";
+          if (res.status === 404) msg = "Không tìm thấy gist (hoặc token thiếu quyền gist)";
+          throw new Error(msg);
+        }
+        return data;
+      });
+    });
+  }
+
+  function syncStatusBase() {
+    if (!syncConfigured()) return "Chưa kết nối. Nhập token rồi bấm Tạo gist mới, hoặc dán Gist ID của máy kia rồi bấm Kết nối.";
+    return "Đã kết nối gist " + syncCfg.gistId +
+      (syncCfg.lastSync ? " · đồng bộ lần cuối " + new Date(syncCfg.lastSync).toLocaleString("vi-VN") : "");
+  }
+  function syncStatusText(msg, cls) {
+    var el = document.getElementById("syncStatus");
+    if (!el) return;
+    el.textContent = msg || "";
+    el.className = "sync-status" + (cls ? " " + cls : "");
+  }
+  function openSyncModal() {
+    document.getElementById("syncToken").value = syncCfg.token || "";
+    document.getElementById("syncGist").value = syncCfg.gistId || "";
+    syncStatusText(syncStatusBase(), syncConfigured() ? "ok" : "");
+    document.getElementById("syncModal").hidden = false;
+  }
+  function closeSyncModal() {
+    document.getElementById("syncModal").hidden = true;
+  }
+
+  function applyRemoteState(rs) {
+    if (!rs || !Array.isArray(rs.pages)) throw new Error("Dữ liệu gist không hợp lệ");
+    state = rs;
+    if (!state.theme) state.theme = "light";
+    if (!state.meta) state.meta = {};
+    if (!state.calendar) state.calendar = defaultCalendar();
+    if (!state.calendar.targets) state.calendar.targets = { kcal: 2800, protein: 140 };
+    if (!Array.isArray(state.calendar.events)) state.calendar.events = [];
+    if (!state.calendar.weekStart) state.calendar.weekStart = ymd(mondayOf(new Date()));
+    state.tools = normalizeTools(state.tools || defaultTools());
+    state.pages.forEach(function (p) {
+      if (!p.id) p.id = uid();
+      if (!Array.isArray(p.blocks)) p.blocks = [];
+      if (!p.cover) p.cover = { type: "gradient", value: "sky" };
+      if (typeof p.parentId === "undefined") p.parentId = null;
+      if (typeof p.updated !== "number") p.updated = now();
+      if (typeof p.created !== "number") p.created = p.updated;
+    });
+    var hid = idFromHash();
+    if (hid && findPage(hid)) state.activeId = hid;
+    if (state.activeId && !findPage(state.activeId)) state.activeId = null;
+    document.documentElement.dataset.theme = state.theme === "dark" ? "dark" : "light";
+    history = [JSON.stringify(state)];
+    redoStack.length = 0;
+    persist();
+    syncHash(state.activeId);
+    render();
+  }
+
+  function fetchRemoteState() {
+    return ghApi("GET", "/gists/" + syncCfg.gistId, null, syncCfg.token).then(function (g) {
+      var f = g && g.files ? g.files[GIST_FILE] : null;
+      if (!f || !f.content) return null;
+      try { return JSON.parse(f.content); } catch (e) { throw new Error("Nội dung gist không đọc được"); }
+    });
+  }
+
+  function pushSync(manual) {
+    if (!syncConfigured()) {
+      if (manual) toast("Chưa kết nối gist. Bấm ☁ để thiết lập.");
+      return Promise.resolve(false);
+    }
+    if (syncBusy) {
+      syncLocalDirty = true;
+      if (manual) toast("Đang đồng bộ, thử lại sau giây lát");
+      return Promise.resolve(false);
+    }
+    syncBusy = true;
+    if (!state.meta) state.meta = {};
+    state.meta.updatedAt = Date.now();
+    if (manual) syncStatusText("Đang tải lên gist…");
+    var files = {};
+    files[GIST_FILE] = { content: JSON.stringify(state) };
+    return ghApi("PATCH", "/gists/" + syncCfg.gistId, { files: files }, syncCfg.token)
+      .then(function () {
+        syncBusy = false;
+        syncCfg.lastSync = Date.now();
+        saveSyncCfg();
+        persist();
+        syncStatusText(syncStatusBase(), "ok");
+        if (manual) toast("Đã tải lên gist");
+        if (syncLocalDirty) { syncLocalDirty = false; schedulePush(); }
+        return true;
+      })
+      .catch(function (err) {
+        syncBusy = false;
+        var msg = "Lỗi đồng bộ: " + (err && err.message ? err.message : "không rõ");
+        syncStatusText(msg, "err");
+        if (manual) toast(msg);
+        return false;
+      });
+  }
+
+  function schedulePush() {
+    if (!syncConfigured()) return;
+    if (syncBusy) { syncLocalDirty = true; return; }
+    clearTimeout(syncTimer);
+    syncTimer = setTimeout(function () { pushSync(false); }, 1500);
+  }
+
+  function pullSync(manual) {
+    if (!syncConfigured()) { if (manual) toast("Chưa kết nối gist"); return; }
+    if (syncBusy) { if (manual) toast("Đang đồng bộ, thử lại sau giây lát"); return; }
+    if (manual && !window.confirm("Tải dữ liệu từ gist sẽ thay thế dữ liệu hiện tại trên máy này. Tiếp tục?")) return;
+    syncBusy = true;
+    if (manual) syncStatusText("Đang tải xuống gist…");
+    fetchRemoteState().then(function (remote) {
+      syncBusy = false;
+      if (!remote || !Array.isArray(remote.pages)) {
+        syncStatusText("Gist chưa có dữ liệu của ROAD TO SAFETY.", "err");
+        if (manual) toast("Gist chưa có dữ liệu");
+        return;
+      }
+      applyRemoteState(remote);
+      syncCfg.lastSync = Date.now();
+      saveSyncCfg();
+      syncStatusText(syncStatusBase(), "ok");
+      if (manual) toast("Đã tải dữ liệu từ gist");
+    }).catch(function (err) {
+      syncBusy = false;
+      var msg = "Lỗi: " + (err && err.message ? err.message : "không rõ");
+      syncStatusText(msg, "err");
+      if (manual) toast(msg);
+    });
+  }
+
+  function createSyncGist() {
+    var token = document.getElementById("syncToken").value.trim();
+    if (!token) { syncStatusText("Nhập token trước", "err"); return; }
+    if (syncBusy) { toast("Đang đồng bộ, thử lại sau giây lát"); return; }
+    if (!state.meta) state.meta = {};
+    state.meta.updatedAt = Date.now();
+    var files = {};
+    files[GIST_FILE] = { content: JSON.stringify(state) };
+    syncBusy = true;
+    syncStatusText("Đang tạo gist riêng tư…");
+    ghApi("POST", "/gists", {
+      description: "ROAD TO SAFETY — dữ liệu đồng bộ",
+      public: false,
+      files: files
+    }, token).then(function (g) {
+      syncBusy = false;
+      syncCfg.token = token;
+      syncCfg.gistId = g.id;
+      syncCfg.lastSync = Date.now();
+      saveSyncCfg();
+      document.getElementById("syncGist").value = g.id;
+      syncStatusText(syncStatusBase(), "ok");
+      toast("Đã tạo gist riêng tư và kết nối");
+    }).catch(function (err) {
+      syncBusy = false;
+      var msg = "Lỗi: " + (err && err.message ? err.message : "không rõ");
+      syncStatusText(msg, "err");
+      toast(msg);
+    });
+  }
+
+  function connectSync() {
+    var token = document.getElementById("syncToken").value.trim();
+    var gistId = parseGistId(document.getElementById("syncGist").value);
+    if (!token || !gistId) { syncStatusText("Cần nhập token và Gist ID", "err"); return; }
+    if (syncBusy) { toast("Đang đồng bộ, thử lại sau giây lát"); return; }
+    syncBusy = true;
+    syncStatusText("Đang kiểm tra gist…");
+    ghApi("GET", "/gists/" + gistId, null, token).then(function (g) {
+      syncBusy = false;
+      syncCfg.token = token;
+      syncCfg.gistId = gistId;
+      saveSyncCfg();
+      var remote = null;
+      try {
+        var f = g && g.files ? g.files[GIST_FILE] : null;
+        if (f && f.content) remote = JSON.parse(f.content);
+      } catch (e) { remote = null; }
+      if (remote && Array.isArray(remote.pages)) {
+        var remoteTs = (remote.meta && remote.meta.updatedAt) || 0;
+        var localTs = (state.meta && state.meta.updatedAt) || 0;
+        if (remoteTs > localTs) {
+          applyRemoteState(remote);
+          syncCfg.lastSync = Date.now();
+          saveSyncCfg();
+          syncStatusText(syncStatusBase(), "ok");
+          toast("Đã kết nối và tải dữ liệu mới nhất từ gist");
+        } else {
+          pushSync(true);
+        }
+      } else {
+        pushSync(true);
+      }
+    }).catch(function (err) {
+      syncBusy = false;
+      var msg = "Lỗi: " + (err && err.message ? err.message : "không rõ");
+      syncStatusText(msg, "err");
+      toast(msg);
+    });
+  }
+
+  function startSyncOnLoad() {
+    if (!syncConfigured()) return;
+    if (syncBusy) return;
+    syncBusy = true;
+    syncLocalDirty = false;
+    ghApi("GET", "/gists/" + syncCfg.gistId, null, syncCfg.token).then(function (g) {
+      syncBusy = false;
+      var remote = null;
+      try {
+        var f = g && g.files ? g.files[GIST_FILE] : null;
+        if (f && f.content) remote = JSON.parse(f.content);
+      } catch (e) { remote = null; }
+      if (!remote || !Array.isArray(remote.pages)) { schedulePush(); return; }
+      var remoteTs = (remote.meta && remote.meta.updatedAt) || 0;
+      var localTs = (state.meta && state.meta.updatedAt) || 0;
+      if (remoteTs > localTs && !syncLocalDirty) {
+        applyRemoteState(remote);
+        syncCfg.lastSync = Date.now();
+        saveSyncCfg();
+      } else if (localTs > remoteTs || syncLocalDirty) {
+        schedulePush();
+      } else {
+        syncCfg.lastSync = Date.now();
+        saveSyncCfg();
+      }
+    }).catch(function () { syncBusy = false; });
   }
 
   function findPage(id) {
@@ -2858,6 +3180,14 @@
     if (t.id === "evSave") { saveEventModal(); return; }
     if (t.id === "evDelete") { deleteEventModal(); return; }
 
+    if (t.closest("#syncBtn")) { openSyncModal(); return; }
+    if (t.id === "syncModal") { closeSyncModal(); return; }
+    if (t.id === "syncClose") { closeSyncModal(); return; }
+    if (t.id === "syncCreate") { createSyncGist(); return; }
+    if (t.id === "syncConnect") { connectSync(); return; }
+    if (t.id === "syncPush") { pushSync(true); return; }
+    if (t.id === "syncPull") { pullSync(true); return; }
+
     var handle = t.closest("[data-handle]");
     if (handle) {
       if (Date.now() - dragEndedAt < 250) return;
@@ -3612,6 +3942,8 @@
     if (e.key === "Escape") {
       var evModal = document.getElementById("evModal");
       if (evModal && !evModal.hidden) { closeEventModal(); return; }
+      var syncModal = document.getElementById("syncModal");
+      if (syncModal && !syncModal.hidden) { closeSyncModal(); return; }
       closeMenu();
       document.getElementById("app").classList.remove("nav-open");
       return;
@@ -3765,9 +4097,12 @@
           }
           history = [JSON.stringify(state)];
           redoStack.length = 0;
+          if (!state.meta) state.meta = {};
+          state.meta.updatedAt = Date.now();
           document.documentElement.dataset.theme = state.theme;
           persist();
           render();
+          schedulePush();
           window.scrollTo(0, 0);
           toast("Đã nhập " + state.pages.length + " trang");
         } catch (err) {
@@ -3792,6 +4127,8 @@
   syncHash(state.activeId);
   persist();
   render();
+  loadSyncCfg();
+  startSyncOnLoad();
 
   window.addEventListener("hashchange", function () {
     var id = idFromHash();
