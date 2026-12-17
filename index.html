@@ -3086,22 +3086,34 @@
     }).join("");
   }
 
+  function blockMenuHTML(currentType) {
+    return (
+      '<div class="m-label">Chuyển thành</div>' + typeMenuItems(currentType) +
+      '<div class="m-sep"></div>' +
+      '<button class="mi" type="button" data-mi="copy">📋 Sao chép khối</button>' +
+      '<button class="mi" type="button" data-mi="up">↑ Di chuyển lên</button>' +
+      '<button class="mi" type="button" data-mi="down">↓ Di chuyển xuống</button>' +
+      '<button class="mi" type="button" data-mi="dup">⧉ Nhân bản</button>' +
+      '<button class="mi danger" type="button" data-mi="del">✕ Xoá khối</button>'
+    );
+  }
+
   function openBlockMenu(handle) {
     var id = handle.closest(".block").dataset.id;
     var found = findBlock(id);
     if (!found) return;
     menuKind = "block";
     menuTarget = id;
-    showMenu(
-      '<div class="m-label">Chuyển thành</div>' + typeMenuItems(found.block.type) +
-      '<div class="m-sep"></div>' +
-      '<button class="mi" type="button" data-mi="copy">📋 Sao chép khối</button>' +
-      '<button class="mi" type="button" data-mi="up">↑ Di chuyển lên</button>' +
-      '<button class="mi" type="button" data-mi="down">↓ Di chuyển xuống</button>' +
-      '<button class="mi" type="button" data-mi="dup">⧉ Nhân bản</button>' +
-      '<button class="mi danger" type="button" data-mi="del">✕ Xoá khối</button>',
-      handle
-    );
+    showMenu(blockMenuHTML(found.block.type), handle);
+  }
+
+  function openBlockMenuAt(id, point) {
+    var found = findBlock(id);
+    if (!found) return;
+    closeMenu();
+    menuKind = "block";
+    menuTarget = id;
+    showMenuAt(blockMenuHTML(found.block.type), point);
   }
 
   function openSlashMenu(blockEl) {
@@ -3380,6 +3392,14 @@
   });
 
   document.addEventListener("contextmenu", function (e) {
+    var block = e.target.closest ? e.target.closest("#blocks .block") : null;
+    if (block) {
+      e.preventDefault();
+      openBlockMenuAt(block.dataset.id, {
+        left: e.clientX, top: e.clientY, bottom: e.clientY
+      });
+      return;
+    }
     var wrap = e.target.closest ? e.target.closest(".pl-wrap") : null;
     if (!wrap) return;
     var btn = wrap.querySelector("[data-page]");

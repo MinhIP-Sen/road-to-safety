@@ -9,6 +9,7 @@ App ghi chú cá nhân một file (`index.html`), làm theo tinh thần **Craft*
 - **Quản lý trang trong thanh bên**: rê chuột vào tên trang → nút `⋯` (hoặc chuột phải): **Sửa nội dung, Đổi tên, Nhân bản, Di chuyển…, Mở trong tab mới, Xoá trang**. Đổi tên ngay trong thanh bên (Enter lưu, Esc huỷ).
 - **Liên kết từng trang**: địa chỉ có `#/id-trang`, mở tab mới vẫn đúng trang.
 - **Khối**: văn bản, tiêu đề 1–3, checklist, gạch đầu dòng, đánh số, trích dẫn, callout, code, ảnh, **tài liệu (file)**, video nhúng, đường kẻ.
+- **Chuột phải trên khối ghi chú**: mở menu khối tại con trỏ — *Chuyển thành, Sao chép khối, Di chuyển lên/xuống, Nhân bản, Xoá khối*. Chuột phải lên tên trang ở thanh bên vẫn mở menu trang.
 - **Soạn thảo**: gõ trực tiếp; `Enter` tạo khối mới; `Backspace` ở đầu khối để gộp/xoá; gõ `/` để chọn loại khối; nút `⠿` (hiện khi rê chuột) để đổi loại, lên/xuống, nhân bản, xoá.
 - **Kéo-thả khối**: giữ nút `⠿` rồi kéo lên/xuống — vạch màu hiện chỗ sẽ thả; thả để đổi chỗ. Bấm `⠿` (không kéo) vẫn mở menu tùy chọn.
 - **Tài liệu**: nút **📎 Tải tài liệu** ngay dưới nội dung trang (hoặc kéo tệp từ máy thả vào trang) — tối đa 3 MB, mọi loại tệp; thẻ có nút **Mở** và **✕** để xoá. Cũng có thể thêm khối *Tài liệu* qua menu `⠿`/`/` và *Dán link* (Google Drive, PDF trên web…).
