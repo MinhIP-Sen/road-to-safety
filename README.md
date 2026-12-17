@@ -15,7 +15,7 @@ App ghi chú cá nhân một file (`index.html`), làm theo tinh thần **Craft*
 - **Ctrl+Z / Ctrl+Shift+Z (Ctrl+Y)**: hoàn tác / làm lại (có nút ↶ ↷ trên thanh trên). Lịch sử undo nằm trong bộ nhớ phiên làm việc.
 - **Ctrl+C**: sao chép vùng chọn như bình thường; nếu không bôi chọn chữ, sao chép khối đang đứng (khi con trỏ trong khối) hoặc toàn bộ nội dung trang. Menu `⠿` → *Sao chép khối*, menu trang → *Sao chép nội dung*.
 - **Bìa & emoji**: bấm *Đổi bìa* (7 bìa màu hoặc link ảnh), bấm emoji trang để chọn.
-- **Ảnh**: tải ảnh lên (tối đa 2 MB, lưu dạng data URL) hoặc dán link.
+- **Ảnh**: tải ảnh lên (tối đa 2 MB, lưu dạng data URL) hoặc dán link; hỗ trợ **dán ảnh trực tiếp từ clipboard (Ctrl+V)** vào trang — ảnh được chèn thành khối ảnh ngay sau khối đang đứng (hoặc cuối trang).
 - **Tìm kiếm**: lọc trang theo tiêu đề và nội dung.
 - **Sáng / tối**: nút ◐.
 - **JSON**: nút ⇩ xuất bản sao lưu, ⇧ nhập lại.

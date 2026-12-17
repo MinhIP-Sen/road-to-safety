@@ -2072,7 +2072,7 @@
       );
     }
     return (
-      '<div class="img-empty"><span>Chưa có ảnh.</span>' +
+      '<div class="img-empty"><span>Chưa có ảnh. Dán ảnh (Ctrl+V) vào trang hoặc:</span>' +
         '<button class="mini-btn" type="button" data-img-pick="1">Tải ảnh lên</button>' +
         '<button class="mini-btn" type="button" data-img-url="1">Dán link</button>' +
       "</div>"
@@ -3599,6 +3599,116 @@
         fr.readAsDataURL(file);
       })(files[i]);
     }
+  });
+
+  /* ---- dán ảnh trực tiếp từ clipboard (Ctrl+V) vào trang ghi chú ---- */
+  function clipboardImageFiles(cd) {
+    var out = [];
+    if (!cd) return out;
+    if (cd.items && cd.items.length) {
+      for (var i = 0; i < cd.items.length; i++) {
+        var it = cd.items[i];
+        if (it.kind === "file" && it.type && it.type.indexOf("image/") === 0) {
+          var f = it.getAsFile();
+          if (f) out.push(f);
+        }
+      }
+    }
+    if (!out.length && cd.files) {
+      for (var j = 0; j < cd.files.length; j++) {
+        var ff = cd.files[j];
+        if (ff && ff.type && ff.type.indexOf("image/") === 0) out.push(ff);
+      }
+    }
+    return out;
+  }
+
+  function readImageAsDataUrl(file) {
+    return new Promise(function (resolve, reject) {
+      var fr = new FileReader();
+      fr.onload = function () { resolve(String(fr.result)); };
+      fr.onerror = function () { reject(fr.error || new Error("read error")); };
+      fr.readAsDataURL(file);
+    });
+  }
+
+  function pasteImagesIntoPage(files, blockEl, pg) {
+    var ok = [], skipped = 0;
+    files.forEach(function (f) {
+      if (!f || f.size > 2 * 1024 * 1024) { skipped++; return; }
+      ok.push(f);
+    });
+    if (skipped) toast("Ảnh quá lớn (tối đa 2 MB) — bỏ qua " + skipped + " ảnh.");
+    if (!ok.length) return;
+    Promise.all(ok.map(readImageAsDataUrl)).then(function (urls) {
+      if (activePage() !== pg) { toast("Trang đã đổi — chưa dán ảnh."); return; }
+      var newBlocks = urls.map(function (u) { return blk("image", "", { url: u }); });
+      var targetId = blockEl ? blockEl.getAttribute("data-id") : null;
+      var idx = -1;
+      if (targetId) {
+        for (var i = 0; i < pg.blocks.length; i++) {
+          if (pg.blocks[i].id === targetId) { idx = i; break; }
+        }
+      }
+      var placed = 0;
+      if (idx !== -1 && pg.blocks[idx].type === "image" && !pg.blocks[idx].url) {
+        pg.blocks[idx].url = newBlocks.shift().url;
+        placed++;
+        idx += 1;
+      } else if (idx !== -1) {
+        idx += 1;
+      } else {
+        idx = pg.blocks.length;
+      }
+      if (newBlocks.length) {
+        pg.blocks.splice.apply(pg.blocks, [idx, 0].concat(newBlocks));
+        placed += newBlocks.length;
+      }
+      touch(pg);
+      save();
+      renderKeepScroll();
+      toast("Đã dán " + placed + " ảnh vào trang");
+      setTimeout(function () {
+        var lastId = newBlocks.length ? newBlocks[newBlocks.length - 1].id : targetId;
+        var el = lastId ? document.querySelector('.block[data-id="' + lastId + '"]') : null;
+        if (el && el.scrollIntoView) el.scrollIntoView({ block: "nearest" });
+      }, 80);
+    }).catch(function () {
+      toast("Không đọc được ảnh từ clipboard");
+    });
+  }
+
+  document.addEventListener("paste", function (e) {
+    var cd = e.clipboardData || window.clipboardData;
+    if (!cd) return;
+    var files = clipboardImageFiles(cd);
+    if (!files.length) return;
+
+    if (document.querySelector("#evModal:not([hidden]), #syncModal:not([hidden])")) return;
+
+    var ae = document.activeElement;
+    if (ae) {
+      if (ae.tagName === "INPUT" || ae.tagName === "TEXTAREA" || ae.tagName === "SELECT") return;
+      if (ae.isContentEditable && !(ae.closest && ae.closest(".block"))) return;
+    }
+
+    var pg = activePage();
+    if (!pg) {
+      e.preventDefault();
+      toast("Hãy mở một trang ghi chú rồi dán ảnh (Ctrl+V).");
+      return;
+    }
+    if (pg.kind === "calendar" || pg.kind === "menu") {
+      e.preventDefault();
+      toast("Trang này không hỗ trợ dán ảnh. Hãy mở trang ghi chú.");
+      return;
+    }
+
+    e.preventDefault();
+    var blockEl = ae && ae.closest ? ae.closest(".block") : null;
+    var blocksEl = document.getElementById("blocks");
+    if (blockEl && (!blocksEl || !blocksEl.contains(blockEl))) blockEl = null;
+    pasteImagesIntoPage(files, blockEl, pg);
   });
 
   function doMenuAction(btn) {
